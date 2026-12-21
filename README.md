@@ -1,41 +1,183 @@
-# Fraud Detection & Model Governance — Week 4 / Episode 04
+# Credit Card Fraud Detection & Model Governance
 
-**Real-World Stress-Test Series**  
-**Project question:** Can we trust a fraud-detection model that reports extremely high accuracy?
+**Real-World Stress-Test Series — Episode 04**
 
-This repository contains a reproducible Jupyter Notebook exploring highly imbalanced credit-card fraud classification and model governance using the European Credit Card Fraud Detection dataset distributed through Kaggle (`mlg-ulb/creditcardfraud`). The public dataset description reports **284,807 transactions**, **492 fraud cases** and a fraud prevalence of approximately **0.172%**. It describes 28 anonymised PCA-derived variables (`V1`–`V28`), plus `Time`, `Amount` and the target `Class` (1 = fraud, 0 = legitimate).
+An imbalanced-classification experiment exploring why high accuracy is not enough to evaluate a credit-card fraud detection model. This project compares valid modelling approaches, examines precision–recall and decision-threshold trade-offs, demonstrates how target leakage can invalidate an evaluation, and stress-tests model predictions under a hypothetical change in transaction amount.
 
-> **Episode numbering:** The preceding Olist stockout project was Episode 03. This fraud-detection project is labelled **Week 4 / Episode 04** to preserve the series chronology. An earlier request called it Week 3; that conflicts with the completed Episode 03 project. Adjust the label only if your publishing calendar intentionally uses a different week convention.
+> **Project status:** Educational / portfolio project. The notebook is designed to run locally against the downloaded dataset. Results are intentionally not pre-filled; all reported metrics must come from an actual run of the notebook.
 
-## GitHub repository description
+## Project overview
 
-> **Credit Card Fraud Detection — exploring severe class imbalance, precision–recall evaluation, threshold trade-offs, synthetic data leakage, and model governance.**
+Credit-card fraud is a rare-event classification problem. In the commonly distributed European Credit Card Fraud Detection dataset, the published description reports **284,807 transactions**, including **492 fraud cases**—approximately **0.172%** of the records. A classifier that predicts every transaction as legitimate could therefore achieve approximately **99.83% accuracy** on the full dataset while detecting **none** of the fraudulent transactions. Accuracy alone can create a misleading impression of model performance.
 
-Suggested repository name: `FraudDetection-ModelGovernance`
+This project asks:
 
-## What this project demonstrates
+**Can we trust a fraud-detection model because it reports extremely high accuracy?**
 
-- Why high accuracy can be misleading when fraud cases are extremely rare.
-- How to create stratified training, validation, and test partitions.
-- How to compare a majority-class baseline, Logistic Regression, and Random Forest.
-- Why scaling and other preprocessing must be fitted only on training data.
-- How to select a threshold using validation data and report final test metrics.
-- How to inspect precision, recall, F1/F2, Average Precision, ROC-AUC, Brier score, and confusion matrices.
-- How direct target leakage can create meaningless, apparently perfect results.
-- How a synthetic +20% transaction-amount perturbation changes model scores and alert rates.
-- Why model governance requires documented feature availability, monitoring, auditability, and careful interpretation.
+The notebook investigates that question through a reproducible workflow using a majority-class baseline, Logistic Regression, and Random Forest. It evaluates models with metrics that reveal performance on the rare fraud class, selects classification thresholds using validation data, and reserves a separate test partition for final evaluation.
 
-**Important leakage qualification:** The dataset does not document a separate post-transaction field with a verified availability timestamp. Therefore, the notebook creates a synthetic column that copies `Class` and labels it as intentionally invalid. It is a controlled illustration of target leakage, not a real-world feature discovered in this dataset and not a valid candidate model.
+## What this project covers
 
-## Repository structure
+- **Class imbalance:** quantify the fraud prevalence and visualise the difference between legitimate and fraudulent transactions.
+- **Baseline comparison:** establish a `DummyClassifier` majority-class baseline to show why accuracy can be deceptive.
+- **Model development:** train Logistic Regression and Random Forest classifiers using class weighting.
+- **Leakage-aware preprocessing:** fit scaling within a scikit-learn pipeline using training data only.
+- **Threshold selection:** select a decision threshold on the validation partition using F2-score, then evaluate the chosen threshold on the held-out test partition.
+- **Imbalanced classification metrics:** report precision, recall, F1, F2, Average Precision, ROC-AUC, balanced accuracy, Brier score, and confusion-matrix counts.
+- **Synthetic target-leakage demonstration:** deliberately pass a copy of the target into a demonstration model to show how leakage creates invalid, misleading performance.
+- **Sensitivity stress test:** increase transaction `Amount` by 20% in a hypothetical test scenario and examine changes in predicted probabilities and alert rates.
+- **Model governance:** document feature availability, evaluation limits, error trade-offs, monitoring considerations, and the risks of drawing deployment conclusions from a historical dataset.
 
-Use this structure in your GitHub repository:
+## Dataset
+
+**Dataset:** [Credit Card Fraud Detection — Kaggle](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud)  
+**Dataset contributors:** Machine Learning Group at Université Libre de Bruxelles (ULB) and collaborators; the dataset record identifies the research collaboration with Worldline.  
+**Original transaction period:** September 2013; the records cover two days.
+
+The dataset contains the following fields:
+
+| Field | Description |
+|---|---|
+| `Time` | Seconds elapsed between a transaction and the first transaction in the dataset. It is not a calendar timestamp. |
+| `Amount` | Transaction amount. |
+| `V1`–`V28` | Anonymised numerical variables obtained through Principal Component Analysis (PCA). The original feature meanings are not provided. |
+| `Class` | Target label: `1` = fraud, `0` = legitimate. |
+
+The 28 PCA-derived variables protect the original feature information, but they also limit business-level interpretation. A model may identify predictive patterns in these components, but this project cannot reliably translate a component such as `V14` into a customer, merchant, location, or transaction-behaviour explanation.
+
+### Download and local placement
+
+1. Download the dataset from the [Kaggle dataset page](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud).
+2. Extract the downloaded archive.
+3. Place `creditcard.csv` in the repository's `data/` folder:
 
 ```text
 FraudDetection-ModelGovernance/
+└── data/
+    └── creditcard.csv
+```
+
+The notebook checks these locations by default:
+
+- `data/creditcard.csv`
+- `data/raw/creditcard.csv`
+- `creditcard.csv` in the repository root
+- `datasets/creditcard.csv`
+
+If the file is stored elsewhere, set `DATA_PATH` in the dataset-loading cell of the notebook to its exact path. For example, on Windows:
+
+```python
+from pathlib import Path
+DATA_PATH = Path(r"C:\Users\YourName\Downloads\creditcard.csv")
+```
+
+The notebook validates the expected column names and data types. If it finds multiple candidate files or an incompatible schema, it stops and asks you to specify the correct file rather than silently choosing one.
+
+**The raw dataset is not included in this repository.** Do not commit `creditcard.csv`, the downloaded ZIP file, or other private/local data. Download it from the source and review the dataset page's current terms and attribution requirements.
+
+## Methodology
+
+### 1. Data validation and exploration
+
+The notebook loads the CSV and checks that the expected columns are present: `Time`, `Amount`, `V1`–`V28`, and `Class`. It also checks numeric data types, missing values, and binary target labels, and reports exact duplicate rows. Duplicate rows are reported rather than automatically deleted because removing records requires a justified data-quality rule.
+
+It then calculates the number and proportion of legitimate and fraudulent transactions and saves a class-distribution plot.
+
+### 2. Feature and target separation
+
+For the valid modelling scenario, the predictors are `Time`, `Amount`, and `V1`–`V28`. The target `Class` is stored separately and explicitly excluded from the feature matrix.
+
+This feature set is used for an educational benchmark. It does **not** establish that every variable would necessarily be available, correctly generated, and approved at the exact moment a live payment would be scored. A production system would need a documented point-in-time feature definition and data pipeline.
+
+### 3. Train, validation, and test split
+
+The notebook uses a stratified **60% training / 20% validation / 20% test** split with a fixed random seed. Stratification keeps the fraud proportion approximately consistent across the three partitions.
+
+- **Training set:** fit model parameters.
+- **Validation set:** compare candidate models and select a threshold.
+- **Test set:** produce the final held-out evaluation after model and threshold decisions have been made.
+
+This is a random stratified split, not a chronological deployment simulation. Because the data cover only two days, a stronger future-use assessment would require an appropriate time-ordered evaluation and newer out-of-time data.
+
+### 4. Baseline and candidate models
+
+The notebook compares:
+
+| Model | Configuration |
+|---|---|
+| Dummy baseline | `DummyClassifier(strategy="most_frequent")` |
+| Logistic Regression | `StandardScaler` and `LogisticRegression(class_weight="balanced")` in a scikit-learn pipeline |
+| Random Forest | 300 trees with `class_weight="balanced_subsample"` |
+
+Class weighting changes how the learning algorithm treats the rare class. This notebook does not use SMOTE or other resampling. Any later resampling experiment should be applied only within training data or training folds—not before the train/test split.
+
+### 5. Threshold selection and evaluation
+
+A model's predicted probability and its final classification decision are different things. The decision threshold controls how many transactions are flagged for review.
+
+For each candidate model, the notebook selects a threshold by maximising **F2-score on the validation partition**. F2 weights recall more heavily than precision. This is an illustrative selection rule, not a business-approved fraud policy. The candidate model is selected using validation Average Precision. The selected threshold and model are then evaluated on the untouched test partition.
+
+The notebook reports:
+
+- Precision — among transactions flagged as fraud, the proportion that are actually fraud.
+- Recall — among actual fraud cases, the proportion detected by the model.
+- F1-score and F2-score — summaries of the precision/recall balance.
+- Average Precision — a summary measure based on the precision–recall curve.
+- ROC-AUC and balanced accuracy — additional ranking and classification diagnostics.
+- Brier score and a reliability diagram — an initial check of probability calibration.
+- Confusion matrix — true positives, false positives, true negatives, and false negatives.
+- Predicted-fraud / alert rate — the share of transactions that would be flagged at a given threshold.
+
+Precision–recall evaluation is particularly useful when the positive class is rare. Average Precision is not necessarily identical to every alternative numerical calculation referred to as PR-AUC; use the metric name reported by the notebook when presenting results.
+
+### 6. Model B: intentionally invalid target-leakage demonstration
+
+The dataset documentation does not establish a separate post-transaction field—such as a chargeback result or investigation outcome—with a verified timestamp showing when that information becomes available. It would therefore be misleading to select an arbitrary column and claim that it represents a real post-event feature.
+
+Instead, the notebook creates a synthetic feature called `post_outcome_label_leak` by copying the target `Class`. This feature is then supplied to a small demonstration classifier. Since the model receives the correct answer as an input, the resulting performance is expected to be perfect or effectively perfect.
+
+**This is deliberately invalid. It is not a candidate fraud model, a discovery in the dataset, or a valid benchmark.** It illustrates why target-derived or post-outcome information must never be available to a model at scoring time. A realistic leakage audit would require a data dictionary and timestamped records documenting when every feature is created and becomes available.
+
+### 7. Synthetic +20% transaction-amount stress test
+
+The selected valid model is re-scored after multiplying the `Amount` value of every test record by **1.20**. The notebook compares the original and perturbed predictions, including mean predicted fraud probability and the percentage of transactions flagged at the selected threshold.
+
+This is a hypothetical input-sensitivity exercise. It is **not** an observed fraud event, a realistic attack simulation, or evidence that increasing transaction amount causes fraud. The target labels are not changed, and the model is not retrained for this scenario.
+
+## Results
+
+No model metrics are pre-filled in this README. Run the notebook against your local copy of the dataset and use the values it generates.
+
+After execution, complete the summary below with the actual results from `outputs/model_metrics_test.csv` and `outputs/run_summary.json`:
+
+| Result | Value from your run |
+|---|---|
+| Dataset rows | `Add actual value` |
+| Fraud cases | `Add actual value` |
+| Fraud prevalence | `Add actual value` |
+| Exact duplicate rows | `Add actual value` |
+| Selected valid model | `Add actual value` |
+| Validation-selected threshold | `Add actual value` |
+| Test precision | `Add actual value` |
+| Test recall | `Add actual value` |
+| Test F1 / F2 | `Add actual value` |
+| Test Average Precision | `Add actual value` |
+| Test false positives / false negatives | `Add actual values` |
+| Test flagged-transaction rate | `Add actual value` |
+
+Do not publish this table with the placeholder text. Replace every placeholder only after completing a successful run. Report the confusion matrix and the threshold alongside the metrics so that the practical trade-off is clear.
+
+## Repository structure
+
+Recommended layout:
+
+```text
+FraudDetection-ModelGovernance/
+│
 ├── data/
-│   └── creditcard.csv                       # local only; DID NOT commit
-├── outputs/                                 # generated by the notebook
+│   └── creditcard.csv                      # local dataset; excluded from Git
+│
+├── outputs/                                # generated by the notebook; excluded by default
 │   ├── class_distribution.png
 │   ├── model_metrics_test.csv
 │   ├── selected_model_confusion_matrix.png
@@ -51,344 +193,162 @@ FraudDetection-ModelGovernance/
 │   ├── random_forest_feature_importance.csv
 │   ├── logistic_regression_coefficients.csv
 │   └── run_summary.json
+│
 ├── FraudDetection_ModelGovernance.ipynb
 ├── README.md
-├── requirements.txt
 └── .gitignore
 ```
 
-The notebook creates `outputs/` automatically. Some output files are created only if their respective model or diagnostic step is available. You do not need to create empty output files manually. Add `data/` and generated outputs to `.gitignore` as shown below. You may publish selected small figures after reviewing them, but never publish the raw dataset or any sensitive data.
+The notebook creates `outputs/` automatically. Some outputs are only generated when their corresponding analysis cell runs successfully. You may choose to publish selected plots in a tracked folder such as `docs/images/`, but inspect each figure first and do not publish the raw dataset.
 
-## 1. Complete project workflow
+## Run the project locally
 
-### Step 1 — Create or open the GitHub repository
+### Requirements
 
-You said the repository has already been created. Open it locally in VS Code or clone it if you have not yet done so:
+- Python 3.10–3.12 recommended.
+- Jupyter Notebook or Jupyter support in Visual Studio Code.
+- Internet access to install Python packages and download the dataset.
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/FraudDetection-ModelGovernance.git
 cd FraudDetection-ModelGovernance
 ```
 
-Replace `YOUR_USERNAME` with your GitHub username. If you already have the repository locally, open that existing folder instead of cloning a second copy.
+Replace `YOUR_USERNAME` with your GitHub username. If the repository is already on your computer, open that existing folder instead.
 
-### Step 2 — Create the folders
+### 2. Create and activate a virtual environment
 
-From the repository root, create `data/` and `outputs/`:
-
-**Windows PowerShell**
-
-```powershell
-New-Item -ItemType Directory -Force data, outputs
-```
-
-**macOS / Linux**
-
-```bash
-mkdir -p data outputs
-```
-
-### Step 3 — Place the downloaded dataset
-
-Download the `creditcard.csv` file from the canonical Kaggle dataset page:
-
-- https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud
-
-Extract the downloaded ZIP file if necessary. Place the CSV here:
-
-```text
-data/creditcard.csv
-```
-
-The notebook also checks `data/raw/creditcard.csv`, `creditcard.csv` in the repository root, and `datasets/creditcard.csv`. If the file is in another location, edit `DATA_PATH` in Cell 2 of the notebook to the exact path.
-
-**Do not upload `creditcard.csv` to GitHub.** The file is relatively large and is a third-party dataset. Download it from the source and follow the dataset page's current terms and attribution requirements. This repository does not redistribute the data.
-
-### Step 4 — Create a Python environment
-
-Python 3.10–3.12 is a sensible compatibility target for the dependency set below. Use a virtual environment so your project packages do not interfere with other Python work.
-
-**Windows PowerShell**
+**Windows PowerShell:**
 
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
 ```
 
-If PowerShell blocks activation, you can use the Command Prompt activation command instead:
+If PowerShell prevents activation, use Command Prompt:
 
 ```bat
 .venv\Scripts\activate.bat
 ```
 
-**macOS / Linux**
+**macOS / Linux:**
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
 ```
 
-### Step 5 — Create `requirements.txt`
-
-Create a file named `requirements.txt` in the repository root containing:
-
-```text
-numpy>=1.26,<3
-pandas>=2.1,<4
-matplotlib>=3.8,<4
-scikit-learn>=1.4,<2
-jupyter>=1.0,<2
-ipykernel>=6.0,<7
-nbformat>=5.9,<6
-```
-
-Install the packages:
+### 3. Install dependencies
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install numpy pandas matplotlib scikit-learn jupyter ipykernel
 ```
 
-### Step 6 — Add `.gitignore`
+### 4. Add the dataset
 
-Create a file named `.gitignore` in the repository root:
+Download and extract `creditcard.csv`, then place it in `data/creditcard.csv`. The raw data folder should remain local and must not be committed to GitHub.
 
-```gitignore
-# Local datasets — never commit downloaded data
-/data/
-/datasets/
-*.csv
-*.zip
+### 5. Open and run the notebook
 
-# Generated analysis outputs (publish selected figures manually if desired)
-/outputs/
-
-# Python environments and cache
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-
-# Jupyter temporary files
-.ipynb_checkpoints/
-
-# Editor / OS files
-.vscode/
-.DS_Store
-Thumbs.db
-```
-
-This keeps the local raw dataset and generated files out of version control. If you later decide to commit selected figures, remove only those specific files from the ignore rule or place publication copies in a separate tracked folder such as `docs/images/`.
-
-### Step 7 — Add the notebook
-
-Place `FraudDetection_ModelGovernance.ipynb` in the repository root. The notebook contains Markdown explanations and executable Python cells in the correct order. Do not copy the cells manually if you are using the supplied `.ipynb` file.
-
-### Step 8 — Open and run the notebook
-
-From the activated environment:
+Start Jupyter from the repository root:
 
 ```bash
 python -m jupyter notebook
 ```
 
-Alternatively, open the repository folder in VS Code, open the `.ipynb` file, and select the `.venv` Python kernel.
+Open `FraudDetection_ModelGovernance.ipynb` and run the cells **from top to bottom**. Alternatively, open the notebook in VS Code and select the Python interpreter from the `.venv` environment as the notebook kernel.
 
-Run the notebook from the first cell to the last cell. Do not skip the data validation or split cells. The notebook deliberately stops with a clear error when required columns or the CSV are missing.
+If the notebook cannot find the CSV, update `DATA_PATH` in the data-loading cell. If the schema check fails, verify that you downloaded the intended dataset and that the CSV header has not been changed.
 
-If the CSV is not found:
+### 6. Review the generated outputs
 
-1. Confirm the ZIP has been extracted.
-2. Confirm the file is named `creditcard.csv`.
-3. Check that it is in one of the supported locations.
-4. Otherwise, set `DATA_PATH` in Cell 2 to the complete file path.
+After a successful run, inspect the `outputs/` folder. The notebook records the Python and library versions, dataset dimensions, split sizes, selected model, threshold, final test metrics, synthetic leakage demonstration metrics, and stress-test summary in `run_summary.json`.
 
-### Step 9 — Review generated outputs
+## Generated outputs
 
-The notebook saves figures, tables, and a reproducibility record under `outputs/`, including:
-
-| Output | Purpose |
+| File | Description |
 |---|---|
-| `class_distribution.png` | Shows the class imbalance on a logarithmic scale. |
-| `model_metrics_test.csv` | Test-set metrics for the baseline and valid models. |
-| `selected_model_confusion_matrix.png` | False positives and false negatives at the selected threshold. |
-| `precision_recall_curves.png` | Compares ranking performance for valid candidate models. |
-| `threshold_sensitivity_test.csv` | Precision, recall, F1/F2 and alert rate at several thresholds. |
-| `threshold_tradeoff.png` | Visualises the threshold trade-off. |
-| `calibration_curve.png` | Compares predicted probabilities with observed event rates. |
-| `valid_vs_leak_demonstration.csv` | Contrasts valid model results with the deliberately invalid target-copy demo. |
-| `leakage_demonstration.png` | Visual explanation of the synthetic leakage example. |
-| `amount_plus_20pct_stress_summary.csv` | Mean probability and flagged rate before/after the synthetic amount perturbation. |
-| `amount_plus_20pct_stress_predictions.csv` | Per-row probability changes for the stress test. |
-| `amount_stress_probability_change.png` | Distribution of prediction changes after the perturbation. |
-| `random_forest_feature_importance.csv` | Random Forest feature importance diagnostic. |
-| `logistic_regression_coefficients.csv` | Logistic Regression coefficient diagnostic. |
-| `run_summary.json` | Environment, split, selected model, and result summary. |
+| `class_distribution.png` | Class counts displayed on a logarithmic scale. |
+| `model_metrics_test.csv` | Test-set metrics for the baseline and valid candidate models. |
+| `selected_model_confusion_matrix.png` | Confusion matrix for the selected valid model at its validation-selected threshold. |
+| `precision_recall_curves.png` | Precision–recall curves for the valid candidate models. |
+| `threshold_sensitivity_test.csv` | Precision, recall, F1, F2, and alert rate across selected thresholds. |
+| `threshold_tradeoff.png` | Visual comparison of threshold-dependent precision, recall, and alert rate. |
+| `calibration_curve.png` | Reliability diagram for the selected candidate model. |
+| `valid_vs_leak_demonstration.csv` | Metric comparison between the valid model and the intentionally invalid target-copy demonstration. |
+| `leakage_demonstration.png` | Visual illustration of the target-leakage demonstration. |
+| `amount_plus_20pct_stress_summary.csv` | Mean predicted probability and flagged rate before and after the synthetic amount perturbation. |
+| `amount_plus_20pct_stress_predictions.csv` | Row-level original and perturbed probabilities and flags. |
+| `amount_stress_probability_change.png` | Distribution of probability changes from the synthetic stress test. |
+| `random_forest_feature_importance.csv` | Random Forest impurity-based feature importance. |
+| `logistic_regression_coefficients.csv` | Logistic Regression coefficient values. |
+| `run_summary.json` | Reproducibility information and key outputs from the run. |
 
-The precise figures and metric values depend on the file you use and the installed library versions. The notebook does not contain fabricated results.
+## Limitations and responsible interpretation
 
-### Step 10 — Interpret the results before writing about them
+1. **Historical data:** the records cover only two days in September 2013. Results should not be treated as evidence of current fraud patterns or current production performance.
+2. **Anonymised predictors:** `V1`–`V28` are PCA-derived variables. Their original business meanings are not available, limiting interpretability.
+3. **Limited time information:** `Time` is elapsed seconds from the first transaction, not a calendar timestamp.
+4. **Random split:** a stratified random split can distribute nearby transactions across train, validation, and test partitions. It does not measure performance on genuinely later transactions and may not reflect deployment drift.
+5. **Feature availability:** the dataset does not provide a full feature-generation timeline. The project cannot prove that every selected input is available at the exact point a production transaction would be scored.
+6. **Label timing:** the dataset description does not specify the detailed fraud-label adjudication process or when each label would become available operationally.
+7. **Synthetic leakage example:** Model B copies the target into a feature and is invalid by design. Its performance must never be presented as a genuine model result.
+8. **Synthetic stress scenario:** the +20% `Amount` change is a hypothetical perturbation, not a causal estimate or a realistic fraud simulation.
+9. **Operational trade-offs:** false negatives may allow fraud to go undetected; false positives may inconvenience legitimate customers, block transactions, or increase manual-review workload. An acceptable threshold depends on business costs, customer impact, and investigation capacity—none of which are specified in this dataset.
+10. **Not production-ready:** this notebook is an educational modelling and governance exercise, not a deployed fraud-prevention system. Real deployment would require additional validation, privacy and security review, operational controls, human oversight, monitoring, and approval by relevant stakeholders.
 
-Use this order:
+## Model governance considerations
 
-1. Confirm the actual number of rows, fraud cases, class prevalence, and duplicate rows.
-2. Explain why the majority baseline can have high accuracy but zero fraud recall.
-3. Compare valid models using Average Precision, precision, recall, F1/F2, and confusion matrices.
-4. Explain the threshold chosen from validation data and its effect on alert volume.
-5. Discuss calibration carefully; a probability score is not automatically a reliable estimate of risk.
-6. Explain Model B only as a deliberately invalid synthetic target-leakage demonstration.
-7. Report the +20% Amount perturbation as a hypothetical sensitivity test, not a causal result.
-8. Include the limitations in the next section.
+Before a fraud model is used operationally, an organisation should be able to answer questions such as:
 
-**Do not claim that Model B is a better model.** It is intentionally given the answer as an input. **Do not publish numbers until you have run the notebook yourself.**
+- What does each feature mean, who owns it, and when is it available?
+- Can the complete feature-generation process be reproduced using only information available at decision time?
+- How are fraud labels created, corrected, and linked to transaction timestamps?
+- How are thresholds approved in relation to false-positive costs, false-negative costs, and review capacity?
+- How are data drift, fraud-pattern changes, calibration, and performance monitored over time?
+- Who reviews model changes, incidents, overrides, and customer-impact concerns?
 
-### Step 11 — Save, commit, and push the project
+The [NIST AI Risk Management Framework (AI RMF 1.0)](https://doi.org/10.6028/NIST.AI.100-1) provides a general structure for governing, mapping, measuring, and managing AI risks. It is used here as a governance reference, not as a claim that this project is certified or compliant with a particular regulatory standard.
 
-Check what Git will include:
+## Reproducibility
 
-```bash
-git status --short
-```
+The notebook sets a fixed random seed (`42`) and records the Python, NumPy, pandas, and scikit-learn versions used in the run. For a reproducible result:
 
-Confirm that `data/creditcard.csv`, `.venv/`, and the generated `outputs/` folder are not staged. Then add the two project files plus the environment and ignore files:
+1. Use the same dataset version and verify its source.
+2. Run the notebook from the repository root.
+3. Keep the random seed unchanged unless intentionally testing a different split.
+4. Record the package versions and retain the generated `run_summary.json`.
+5. Do not adjust model settings after inspecting test results and then continue to describe the same test results as untouched evaluation.
 
-```bash
-git add FraudDetection_ModelGovernance.ipynb README.md requirements.txt .gitignore
-git commit -m "Add fraud detection and model governance analysis"
-git push origin main
-```
+Re-running with different package versions or data files may produce slightly different results.
 
-If your default branch is not `main`, use the correct branch name. After pushing, check the repository on GitHub and confirm that the notebook and README render correctly.
+## GitHub repository description
 
-### Step 12 — Publish selected visuals and your LinkedIn post
+Use this in the repository's **About** section:
 
-Only publish figures that you have inspected and that support the explanation. If you want figures to appear directly in the GitHub README, create a tracked folder such as `docs/images/`, copy selected PNGs there, and update the README links. Keep the raw dataset excluded.
+> Credit Card Fraud Detection — a model governance experiment exploring severe class imbalance, precision–recall evaluation, threshold trade-offs, synthetic target leakage, and prediction sensitivity.
 
-For LinkedIn, use only metrics from your own completed run. Make the synthetic leakage nature explicit. Do not imply that a target-copy feature is a realistic signal or that the amount perturbation proves a causal relationship.
+Suggested topics: `fraud-detection`, `machine-learning`, `imbalanced-classification`, `model-governance`, `scikit-learn`, `python`, `credit-card-fraud`.
 
-## 2. Methodology
+## Dataset attribution and licensing
 
-### Data validation
+- Dataset download: [Kaggle — Credit Card Fraud Detection](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud).
+- Dataset provenance information: [BERD — Credit Card Fraud Detection dataset record](https://berd-platform.de/records/qcqqe-g6q16), which identifies Worldline and ULB's Machine Learning Group as the creators of the dataset.
+- This repository does not redistribute the CSV file. Download the data from its source and follow the current source-page terms, attribution instructions, and licensing conditions.
+- Any licence you add to this repository for your own notebook or documentation applies only to the material you own. It does not automatically grant rights to the third-party dataset.
 
-The notebook checks for `Time`, `Amount`, `V1`–`V28`, and `Class`, verifies numeric types, checks missing values, validates binary labels, and reports exact duplicate rows. It does not automatically delete duplicates because repeated transactions should not be discarded without a justified rule.
+## References
 
-### Feature definition
+1. Machine Learning Group — ULB and collaborators. [Credit Card Fraud Detection](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud). Kaggle dataset page. Dataset description and field information.
+2. Worldline and the Machine Learning Group at ULB. [Credit Card Fraud Detection — dataset record](https://berd-platform.de/records/qcqqe-g6q16). Dataset provenance and description.
+3. scikit-learn developers. [Precision–Recall](https://scikit-learn.org/stable/auto_examples/model_selection/plot_precision_recall.html). Guidance on precision–recall evaluation for imbalanced classification.
+4. scikit-learn developers. [Precision, recall, and threshold metrics](https://scikit-learn.org/stable/modules/model_evaluation.html). Classification evaluation documentation.
+5. scikit-learn developers. [Common pitfalls and recommended practices](https://scikit-learn.org/stable/common_pitfalls.html). Guidance on data leakage, preprocessing, and pipelines.
+6. National Institute of Standards and Technology. [Artificial Intelligence Risk Management Framework (AI RMF 1.0)](https://doi.org/10.6028/NIST.AI.100-1). NIST AI 100-1, 2023.
 
-The valid predictors are `Time`, `Amount`, and `V1`–`V28`. `Class` is kept separately as the target. The feature names `V1`–`V28` are anonymous PCA components, so feature rankings do not reveal the original business meaning of the underlying variables.
+---
 
-### Data splitting
-
-The notebook uses a stratified 60% training / 20% validation / 20% test split. This keeps the class ratio approximately stable and separates threshold selection from final evaluation. This is a random split; it is not a substitute for an out-of-time test.
-
-### Preprocessing and model training
-
-- Logistic Regression is placed in a pipeline with `StandardScaler`; scaling is fitted only on training rows.
-- Random Forest uses `class_weight="balanced_subsample"` and does not require standardisation.
-- The baseline is a majority-class `DummyClassifier`.
-- No resampling is performed. Any future resampling must occur only within training folds.
-
-### Threshold selection
-
-The notebook chooses a threshold that maximises F2 on the validation partition. F2 weights recall more heavily than precision, but is an illustrative objective only. Real threshold selection needs the business's false-positive and false-negative costs, customer impact, and investigation capacity.
-
-### Evaluation
-
-The notebook reports accuracy for context, plus balanced accuracy, precision, recall, F1, F2, Average Precision, ROC-AUC, Brier score, predicted-fraud rate, confusion matrices, precision–recall curves, and a reliability diagram. Average Precision is used as a summary of the precision–recall curve and should not be casually described as identical to every trapezoidal PR-AUC calculation.
-
-### Leakage demonstration
-
-The dataset does not include a documented post-outcome feature with a verified event timestamp. The notebook therefore creates `post_outcome_label_leak` by copying the target label into a synthetic feature. The model receives the actual test label as a predictor when evaluated. This is an intentionally invalid example showing why target leakage makes metrics meaningless; it is not a valid model benchmark and must not be included as a real model result.
-
-### Amount sensitivity test
-
-The selected valid model is re-scored after multiplying each test transaction's `Amount` by 1.20. The exercise measures changes in predicted probabilities and alert rates. It is a synthetic covariate perturbation, not a causal experiment and not evidence that real fraud risk necessarily rises when transaction amounts rise.
-
-## 3. Limitations and governance considerations
-
-1. **Historical sample:** the dataset contains transactions from two days in September 2013. It is not representative evidence of present-day fraud behaviour.
-2. **Anonymised inputs:** `V1`–`V28` are PCA-transformed and the original business features are not disclosed. This limits explainability and operational interpretation.
-3. **Time variable:** `Time` is elapsed seconds since the first transaction in the dataset, not a calendar timestamp.
-4. **Random split:** random stratification can mix nearby transactions across partitions and may overstate future performance. A chronological split and later out-of-time test are recommended for stronger deployment-oriented evaluation.
-5. **Feature availability:** although the selected predictors are present in the dataset, this exercise does not prove how or when a real payment system would create and expose them. A production feature store needs a documented point-in-time data contract.
-6. **Target adjudication:** the dataset does not describe the exact label-adjudication process or when each fraud label becomes available.
-7. **Synthetic leakage:** Model B is an intentionally contaminated target-copy demonstration; its result must never be represented as a model achievement.
-8. **Synthetic stress:** the +20% Amount perturbation is hypothetical and does not identify causal effects.
-9. **Operational costs:** false negatives can allow fraud to go undetected, while false positives can inconvenience legitimate customers and create manual-review work. No monetary costs are assumed in this project.
-10. **Deployment:** this is an educational analysis, not a production-ready fraud detection system. Real deployment requires privacy, security, legal, fairness, human-oversight, monitoring, and model-risk review.
-
-A useful governance principle is to document feature definitions, feature owners, creation times, availability times, training-data lineage, model versions, thresholds, and monitoring actions. NIST's AI Risk Management Framework provides a general reference for governing, mapping, measuring, and managing AI risks; it is not a fraud-model certification.
-
-## 4. Results reporting template
-
-Fill this section only after running the notebook. Do not leave placeholder numbers in a published results summary.
-
-```text
-Dataset rows:
-Fraud cases:
-Fraud prevalence:
-Exact duplicate rows:
-
-Baseline accuracy:
-Baseline fraud recall:
-
-Selected valid model (chosen using validation Average Precision):
-Validation-selected threshold:
-Test precision:
-Test recall:
-Test F1:
-Test F2:
-Test Average Precision:
-Test ROC-AUC:
-Test Brier score:
-False positives:
-False negatives:
-Flagged transaction rate:
-
-Synthetic target-leak demo:
-[State clearly that the feature copies Class and is invalid.]
-
-Synthetic +20% Amount stress test:
-[Report observed probability/alert-rate changes, without causal claims.]
-
-Key limitations:
-[Discuss anonymisation, sample period, time split, and feature availability.]
-```
-
-## 5. References and useful documentation
-
-1. **Dataset — Kaggle:** MLG-ULB, *Credit Card Fraud Detection*. https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud. Review the current dataset page for download instructions, source information, and terms.
-2. **Dataset record and provenance:** Worldline and the Machine Learning Group at Université Libre de Bruxelles (ULB), *Credit Card Fraud Detection*, dataset record. https://berd-platform.de/records/qcqqe-g6q16. The record describes the dataset as a collaboration between Worldline and ULB's Machine Learning Group and links to the Kaggle resource.
-3. **Precision–recall curve:** scikit-learn documentation, `precision_recall_curve`. https://scikit-learn.org/stable/modules/generated/sklearn.metrics.precision_recall_curve.html
-4. **Average Precision:** scikit-learn documentation, `average_precision_score`. https://scikit-learn.org/stable/modules/generated/sklearn.metrics.average_precision_score.html
-5. **Pipelines and leakage prevention:** scikit-learn documentation, *Common pitfalls and recommended practices*. https://scikit-learn.org/stable/common_pitfalls.html
-6. **AI governance reference:** NIST, *Artificial Intelligence Risk Management Framework (AI RMF 1.0)*. https://doi.org/10.6028/NIST.AI.100-1
-
-The dataset page and record are the sources for dataset-level facts. The scikit-learn links document the evaluation and pipeline methods used in the notebook. NIST AI RMF is a general risk-management reference, not a dataset-specific rule.
-
-## 6. Dataset attribution and repository licensing
-
-- Download the dataset from its source and follow the Kaggle dataset page's current attribution and licensing terms.
-- This repository intentionally does not include or redistribute `creditcard.csv`.
-- The notebook and documentation are educational materials. You may add a code license such as MIT for your original code, but do **not** assume that a code license also grants rights to the dataset. If you choose MIT, add a separate `LICENSE` file and make the scope of that license clear.
-- Cite the dataset source in any report, presentation, or public post that uses it.
-
-## 7. GitHub project description
-
-Use this short description in the GitHub repository's **About** section:
-
-> Credit Card Fraud Detection — exploring severe class imbalance, precision–recall evaluation, threshold trade-offs, synthetic data leakage, and model governance.
-
-## 8. Final checklist
-
-- [ ] The CSV is stored locally and excluded from Git.
-- [ ] The correct virtual environment is active.
-- [ ] `requirements.txt` is installed.
-- [ ] `DATA_PATH` points to the correct CSV if auto-detection does not find it.
-- [ ] The notebook runs from top to bottom without skipped cells.
-- [ ] Test metrics come from the untouched test partition.
-- [ ] The threshold was selected using validation data only.
-- [ ] Model B is labelled as a synthetic, intentionally invalid leakage demo.
-- [ ] The +20% Amount shift is labelled as a synthetic perturbation, not a causal claim.
-- [ ] The README and notebook are committed; raw data and local environment files are not.
-- [ ] Public results and LinkedIn content use only values generated by the completed run.
+**Author's note:** This project is part of a portfolio series investigating how data-driven models behave when real-world conditions challenge their assumptions. The emphasis is on careful evaluation, transparent limitations, and responsible interpretation—not on claiming that a single model is ready for deployment.
