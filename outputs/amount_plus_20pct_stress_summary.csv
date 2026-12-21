@@ -1,0 +1,3 @@
+scenario,mean_predicted_fraud_probability,flagged_transaction_rate,number_flagged,change_vs_original_probability
+Original test inputs,0.0018532704150792006,0.0022295565464695763,127,0.0
+Amount increased by 20%,0.00185496457725228,0.00219444541975352,125,1.694162173079437e-06
